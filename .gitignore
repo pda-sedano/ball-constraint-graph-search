@@ -4,8 +4,9 @@ claude
 Graph Ball-Constraint Search Design_files
 *.html
 
-# Search output
+# Search output and data
 runs/
+viz/
 
 # Python
 __pycache__/

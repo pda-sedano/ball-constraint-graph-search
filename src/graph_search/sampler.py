@@ -1031,7 +1031,10 @@ def load_run(folder: str | PathLike[str]) -> Run:
                 )
             snapshots.append(
                 Snapshot(
-                    entry["step"], graph_file.edges, entry["automorphisms"], graph_file.open_nodes
+                    entry["step"],
+                    tuple(graph_file.edge_list()),
+                    entry["automorphisms"],
+                    tuple(graph_file.open_nodes.tolist()),
                 )
             )
         final = _load_run_graph(root / FINAL_FILE, n)
@@ -1060,8 +1063,8 @@ def load_run(folder: str | PathLike[str]) -> Run:
             ),
             snapshots=tuple(snapshots),
             trace=tuple((step, energy) for step, energy in record["trace"]),
-            final_edges=final.edges,
-            final_open=final.open_nodes,
+            final_edges=tuple(final.edge_list()),
+            final_open=tuple(final.open_nodes.tolist()),
             final_energy=record["final_energy"],
         )
     except KeyError as missing:

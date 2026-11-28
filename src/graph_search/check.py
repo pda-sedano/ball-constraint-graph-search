@@ -130,7 +130,7 @@ def check_file(
     repeated edges raise ValueError from Rust."""
     graph_file, _ = load_graph(path, strict=True)
     report = compiled.check(
-        graph_file.num_nodes, list(graph_file.edges), list(graph_file.open_nodes), max_open
+        graph_file.num_nodes, graph_file.edge_list(), graph_file.open_nodes.tolist(), max_open
     )
     return _result(report, list(range(graph_file.num_nodes)))
 

@@ -229,7 +229,7 @@ def test_save_snapshots_round_trip(path_ball, tmp_path):
         graph_file, report = load_graph(path)
         assert graph_file is not None, report
         assert graph_file.num_nodes == 8
-        assert graph_file.edges == snapshot.edges
+        assert tuple(graph_file.edge_list()) == snapshot.edges
         assert graph_file.metadata["step"] == snapshot.step
         assert graph_file.metadata["automorphisms"] == 16
         assert graph_file.metadata["ruleset"] == "path-ball"
@@ -362,7 +362,7 @@ def test_open_snapshots_round_trip(path_ball, tmp_path):
     for path, snapshot in zip(paths, run.snapshots, strict=True):
         graph_file, report = load_graph(path)
         assert graph_file is not None, report
-        assert graph_file.open_nodes == snapshot.open
+        assert tuple(graph_file.open_nodes.tolist()) == snapshot.open
         assert graph_file.metadata["open_nodes"] == 2
 
 

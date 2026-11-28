@@ -23,7 +23,13 @@ Example::
     save_graph("patch.safetensors", nx.path_graph(9), open_nodes=[0, 8],
                metadata={"source": "hand"})
     graph_file, report = load_graph("patch.safetensors")
-    graph_file.to_networkx(), graph_file.open_nodes   # (path, (0, 8))
+    graph_file.to_networkx(), graph_file.open_nodes   # (path, array([0, 8]))
+
+A loaded file keeps the arrays it read: ``edges`` and ``open_nodes`` are
+read-only numpy arrays, so a million-node file costs megabytes, not
+gigabytes. ``to_arrays()`` gives an ``ArrayGraph`` for drawing big graphs
+without NetworkX; ``to_networkx()`` is the convenient form for small ones.
+``save_graph`` takes either kind of graph.
 """
 
 from __future__ import annotations
@@ -37,6 +43,7 @@ from typing import Any
 import networkx as nx
 import numpy as np
 
+from .array_graph import ArrayGraph
 from .extract import number_nodes
 from .report import IssueCode, LoadReport
 
@@ -45,14 +52,46 @@ METADATA_KEYS = frozenset({"format", "num_nodes", "metadata"})
 TENSORS = frozenset({"edges", "open"})
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class GraphFile:
-    """A graph as stored: nodes 0..num_nodes-1, edges and open set as written."""
+    """A graph as stored: nodes 0..num_nodes-1, edges and open set as written.
+
+    ``edges`` is a read-only uint32 array of shape (m, 2) and ``open_nodes``
+    one of shape (k,). Sequences given to the constructor are converted.
+    """
 
     num_nodes: int
-    edges: tuple[tuple[int, int], ...]
-    open_nodes: tuple[int, ...]
+    edges: np.ndarray
+    open_nodes: np.ndarray
     metadata: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        edges = np.array(self.edges, dtype=np.uint32).reshape(-1, 2)
+        open_nodes = np.array(self.open_nodes, dtype=np.uint32).reshape(-1)
+        edges.setflags(write=False)
+        open_nodes.setflags(write=False)
+        object.__setattr__(self, "edges", edges)
+        object.__setattr__(self, "open_nodes", open_nodes)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, GraphFile):
+            return NotImplemented
+        return (
+            self.num_nodes == other.num_nodes
+            and np.array_equal(self.edges, other.edges)
+            and np.array_equal(self.open_nodes, other.open_nodes)
+            and dict(self.metadata) == dict(other.metadata)
+        )
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def edge_list(self) -> list[tuple[int, int]]:
+        """The edges as a list of int pairs, for code that wants Python objects."""
+        return [tuple(edge) for edge in self.edges.tolist()]
+
+    def to_arrays(self) -> ArrayGraph:
+        """The graph as an ``ArrayGraph`` (no NetworkX), for big graphs."""
+        return ArrayGraph(self.num_nodes, self.edges)
 
     def to_networkx(self) -> nx.Graph:
         """The graph as a NetworkX graph on nodes 0..num_nodes-1.
@@ -62,39 +101,53 @@ class GraphFile:
         """
         graph = nx.Graph()
         graph.add_nodes_from(range(self.num_nodes))
-        graph.add_edges_from(self.edges)
+        graph.add_edges_from(self.edges.tolist())
         return graph
 
 
 def save_graph(
     path: str | PathLike[str],
-    graph: nx.Graph,
+    graph: nx.Graph | ArrayGraph,
     open_nodes: Iterable[Hashable] = (),
     metadata: Mapping[str, Any] | None = None,
 ) -> None:
-    """Write ``graph`` with its open set. Nodes are renumbered 0..n-1 in the
-    graph's own order. ``metadata`` must be JSON-serializable.
+    """Write ``graph`` with its open set. A NetworkX graph's nodes are
+    renumbered 0..n-1 in the graph's own order; an ``ArrayGraph`` is already
+    numbered. ``metadata`` must be JSON-serializable.
 
-    Raises ValueError for a directed graph, a multigraph, self-loops, or an
-    open node not in the graph.
+    Raises ValueError for a directed graph, a multigraph, self-loops, repeated
+    edges, or an open node not in the graph.
     """
     from safetensors.numpy import save_file
 
-    labels, number, edges = number_nodes(graph)
-    missing = [v for v in open_nodes if v not in number]
-    if missing:
-        raise ValueError(f"open nodes not in the graph: {missing[:5]}")
-    normalized = sorted((min(a, b), max(a, b)) for a, b in edges)
-    open_numbers = sorted({number[v] for v in open_nodes})
+    if isinstance(graph, ArrayGraph):
+        num_nodes = graph.num_nodes
+        pairs = np.sort(graph.edges, axis=1)
+        if (pairs[:, 0] == pairs[:, 1]).any():
+            raise ValueError("graph has self-loops")
+        pairs = pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))]
+        if len(pairs) > 1 and (np.diff(pairs, axis=0) == 0).all(axis=1).any():
+            raise ValueError("graph has repeated edges")
+        open_array = np.unique(np.fromiter(open_nodes, dtype=np.int64))
+        if open_array.size and (open_array.min() < 0 or open_array.max() >= num_nodes):
+            raise ValueError(f"open nodes must be nodes 0..{num_nodes - 1}")
+    else:
+        labels, number, edges = number_nodes(graph)
+        missing = [v for v in open_nodes if v not in number]
+        if missing:
+            raise ValueError(f"open nodes not in the graph: {missing[:5]}")
+        num_nodes = len(labels)
+        pairs = np.array(sorted((min(a, b), max(a, b)) for a, b in edges), dtype=np.int64)
+        open_array = np.array(sorted({number[v] for v in open_nodes}), dtype=np.int64)
     save_file(
         {
-            "edges": np.array(normalized, dtype=np.uint32).reshape(-1, 2),
-            "open": np.array(open_numbers, dtype=np.uint32),
+            "edges": pairs.astype(np.uint32).reshape(-1, 2),
+            "open": open_array.astype(np.uint32).reshape(-1),
         },
         str(path),
         metadata={
             "format": FORMAT_VERSION,
-            "num_nodes": str(len(labels)),
+            "num_nodes": str(num_nodes),
             "metadata": json.dumps(dict(metadata or {})),
         },
     )
@@ -130,19 +183,14 @@ def load_graph(
     if num_nodes is not None:
         for name, array in (("edges", edges), ("open", open_)):
             if array is not None and array.size and int(array.max()) >= num_nodes:
-                bad = sorted({int(x) for x in array.ravel() if x >= num_nodes})
+                bad = np.unique(array[array >= num_nodes]).tolist()
                 report.add(
                     IssueCode.NODE_OUT_OF_RANGE,
                     f"{name} has nodes {bad[:5]} not below num_nodes = {num_nodes}",
                 )
     if not report.ok:
         return _finish(None, report, strict)
-    graph_file = GraphFile(
-        num_nodes=num_nodes,
-        edges=tuple((int(a), int(b)) for a, b in edges),
-        open_nodes=tuple(int(v) for v in open_),
-        metadata=extra,
-    )
+    graph_file = GraphFile(num_nodes=num_nodes, edges=edges, open_nodes=open_, metadata=extra)
     return _finish(graph_file, report, strict)
 
 

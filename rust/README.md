@@ -103,10 +103,10 @@ not matter). A second run reads the JSON and needs neither geng nor its lists. C
 so build release before going past n = 9 or so. `tests/test_enumeration.py` compares the baseline
 with the NetworkX graph atlas up to 7 nodes.
 
-To look at the results, `draw.draw_baseline(b, title="showcase")` draws the valid graphs in a grid
-titled with n and |Aut| (`sizes=[10]` for one n, `limit=None` for all of them; needs the `draw`
-extra). Each panel uses whichever of a Tutte drawing (for 3-connected planar graphs), a circle or a
-few spring layouts has the fewest edge crossings.
+To look at the results, `viz.draw.draw_baseline(b, title="showcase")` draws the valid graphs in a
+grid titled with n and |Aut| (`sizes=[10]` for one n, `limit=None` for all of them; needs the `viz`
+extra). By default each panel uses whichever of a Tutte drawing (for 3-connected planar graphs), a
+stress layout, a circle or a few spring layouts has the fewest edge crossings.
 
 ## Sampler
 

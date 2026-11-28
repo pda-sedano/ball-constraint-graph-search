@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-draw = ["matplotlib>=3.7"]
+viz = ["matplotlib>=3.7", "scipy>=1.10"]  # scipy: spectral and fallback layouts
 dev = ["pytest>=8", "hypothesis>=6", "maturin>=1.5,<2"]
 # The Rust extension (graph_search_rs) is built separately: see rust/README.md.
 
